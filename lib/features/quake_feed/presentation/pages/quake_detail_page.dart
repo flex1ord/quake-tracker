@@ -1,12 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/di/injection.dart';
 import '../../../../shared/extensions/date_time_x.dart';
 import '../../../../shared/widgets/state_views.dart';
+import '../../domain/entities/quake_earthquake.dart';
+import '../../domain/services/felt_zone.dart';
 import '../cubit/quake_detail_cubit.dart';
 import '../cubit/quake_detail_state.dart';
 import '../widgets/quake_magnitude_badge.dart';
+import '../widgets/quake_map_view.dart';
 
 /// Экран одного землетрясения.
 ///
@@ -48,6 +54,7 @@ class QuakeDetailBody extends StatelessWidget {
   const QuakeDetailBody({
     required this.state,
     required this.onRetry,
+    this.showBaseMap = true,
     super.key,
   });
 
@@ -56,6 +63,9 @@ class QuakeDetailBody extends StatelessWidget {
 
   /// Повтор загрузки с экрана ошибки.
   final VoidCallback onRetry;
+
+  /// false — карта-превью без сетевых тайлов (виджет-тесты).
+  final bool showBaseMap;
 
   @override
   Widget build(BuildContext context) {
@@ -166,6 +176,8 @@ class QuakeDetailBody extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        _EpicenterMapCard(quake: quake, showBaseMap: showBaseMap),
       ],
     );
   }
@@ -180,6 +192,102 @@ class QuakeDetailBody extends StatelessWidget {
     final other when other.isNotEmpty => other,
     _ => null,
   };
+}
+
+/// Карта-превью с эпицентром и оценочной зоной ощутимости.
+///
+/// Жесты выключены: это иллюстрация к карточке, а полноценная карта — на
+/// отдельном экране. Зона считается доменным [FeltZone], не здесь.
+class _EpicenterMapCard extends StatelessWidget {
+  const _EpicenterMapCard({required this.quake, required this.showBaseMap});
+
+  final QuakeEarthquake quake;
+
+  /// false — без сетевых тайлов (виджет-тесты).
+  final bool showBaseMap;
+
+  /// Высота превью: достаточно, чтобы увидеть зону, но не весь экран.
+  static const double _mapHeight = 220;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final radiusKm = FeltZone.radiusKm(
+      magnitude: quake.magnitude,
+      depthKm: quake.depthKm,
+    );
+    final mmi = FeltZone.epicentralMmi(magnitude: quake.magnitude);
+
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: _mapHeight,
+            child: QuakeMapView(
+              quakes: [quake],
+              onQuakeTap: (_) {},
+              showBaseMap: showBaseMap,
+              interactive: false,
+              initialZoom: _zoomForRadius(radiusKm, quake.latitude),
+              center: LatLng(quake.latitude, quake.longitude),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.radar_rounded,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    radiusKm > 0
+                        ? 'Зона ощутимости ≈ ${_formatRadius(radiusKm)}, '
+                              'до MMI ${mmi.toStringAsFixed(1)}'
+                        : 'Слишком слабое событие, чтобы его кто-то почувствовал',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Километры для подписи: на больших числах десятые доли только мешают.
+  String _formatRadius(double km) {
+    if (km >= 100) return '${km.round()} км';
+    return '${km.toStringAsFixed(1)} км';
+  }
+
+  /// Масштаб карты под размер зоны: круг должен занимать примерно четверть
+  /// высоты превью, иначе для M7 он вылезет за экран, а для M2 станет точкой.
+  ///
+  /// Считаем по стандартной формуле веб-меркатора: на зуме `z` в одном
+  /// пикселе `156543·cos(широта)/2^z` метров.
+  double _zoomForRadius(double radiusKm, double latitude) {
+    // Зону не рисуем — просто показываем окрестности эпицентра.
+    if (radiusKm <= 0) return 9;
+
+    const metersPerPixelAtZoomZero = 156543.0;
+    const targetPixels = 55.0;
+    final latitudeFactor = math.cos(latitude * math.pi / 180).abs();
+    final metersPerPixel = radiusKm * 1000 / targetPixels;
+    final zoom =
+        math.log(metersPerPixelAtZoomZero * latitudeFactor / metersPerPixel) /
+        math.ln2;
+
+    return zoom.clamp(4.0, 11.0).toDouble();
+  }
 }
 
 /// Строка «подпись — значение» в карточке события.

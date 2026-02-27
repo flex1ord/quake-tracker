@@ -44,7 +44,11 @@ QuakeDetailBody _body({
   required QuakeDetailState state,
   VoidCallback? onRetry,
 }) {
-  return QuakeDetailBody(state: state, onRetry: onRetry ?? () {});
+  return QuakeDetailBody(
+    state: state,
+    onRetry: onRetry ?? () {},
+    showBaseMap: false,
+  );
 }
 
 void main() {
