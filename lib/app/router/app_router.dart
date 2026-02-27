@@ -2,12 +2,14 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/quake_feed/presentation/pages/quake_detail_page.dart';
 import '../../features/quake_feed/presentation/pages/quake_feed_page.dart';
+import '../../features/quake_feed/presentation/pages/quake_map_page.dart';
 import '../../features/settings/presentation/pages/settings_page.dart';
 
 /// Имена маршрутов держим в одном месте, чтобы не ловить опечатки в строках.
 abstract final class AppRoutes {
   static const String feed = 'feed';
   static const String quakeDetail = 'quake-detail';
+  static const String map = 'map';
   static const String settings = 'settings';
 }
 
@@ -29,6 +31,11 @@ GoRouter createAppRouter() {
           final id = state.pathParameters['id'] ?? '';
           return QuakeDetailPage(quakeId: id);
         },
+      ),
+      GoRoute(
+        path: '/map',
+        name: AppRoutes.map,
+        builder: (context, state) => const QuakeMapPage(),
       ),
       GoRoute(
         path: '/settings',

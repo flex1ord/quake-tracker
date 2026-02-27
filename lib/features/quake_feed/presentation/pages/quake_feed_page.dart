@@ -56,6 +56,11 @@ class QuakeFeedPage extends StatelessWidget {
                       icon: const Icon(Icons.refresh_rounded),
                     ),
                     IconButton(
+                      onPressed: () => context.push('/map'),
+                      tooltip: 'Карта эпицентров',
+                      icon: const Icon(Icons.public_rounded),
+                    ),
+                    IconButton(
                       onPressed: () => context.push('/settings'),
                       tooltip: 'Настройки',
                       icon: const Icon(Icons.settings_outlined),
