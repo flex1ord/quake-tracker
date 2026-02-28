@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
@@ -58,7 +60,6 @@ class QuakeMapView extends StatelessWidget {
       );
     }
 
-    final scheme = Theme.of(context).colorScheme;
     final hasFeltZones = quakes.any(
       (quake) =>
           FeltZone.radiusKm(
@@ -70,43 +71,69 @@ class QuakeMapView extends StatelessWidget {
 
     return Stack(
       children: [
-        FlutterMap(
-          options: MapOptions(
-            initialCenter: center ?? const LatLng(10, 0),
-            initialZoom: initialZoom,
-            minZoom: 2,
-            maxZoom: 12,
-            backgroundColor: scheme.surfaceContainerLow,
-            // Мир в проекции Меркатора на низком зуме повторяется по
-            // горизонтали — иначе на карте видно несколько копий одних и тех
-            // же эпицентров. Держим камеру в пределах одной копии мира.
-            cameraConstraint: CameraConstraint.contain(
-              bounds: LatLngBounds(
-                const LatLng(-85, -180),
-                const LatLng(85, 180),
-              ),
-            ),
-            interactionOptions: interactive
-                ? const InteractionOptions(flags: InteractiveFlag.all)
-                : const InteractionOptions(flags: InteractiveFlag.none),
-          ),
-          children: [
-            if (showBaseMap)
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.flex1ord.quake_tracker',
-                // Явный сетевой провайдер без дискового кеша. Встроенный кеш
-                // тайлов лезет в каталог приложения и падает там, где тот
-                // недоступен на запись (лок-даун-политики, песочницы) — карта
-                // при этом остаётся пустой. Тайлы мелкие, кеш не критичен.
-                tileProvider: NetworkTileProvider(
-                  cachingProvider: const DisabledMapCachingProvider(),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Мир в Меркаторе квадратный, поэтому на широком окне при низком
+            // зуме он повторяется по горизонтали — и эпицентры «размножаются».
+            // Поднимаем нижнюю границу зума до той, при которой 360° ещё
+            // шире окна: так копий мира на экране не бывает.
+            final minZoomByWidth = constraints.maxWidth > 256
+                ? math.log(constraints.maxWidth / 256) / math.ln2
+                : 1.0;
+            final minZoom = math.max(1.5, minZoomByWidth);
+
+            // На экране карты показываем мир целиком: события разбросаны по
+            // планете, и любой автокадр по подмножеству прятал бы часть из них.
+            // В деталке центр задан явно — там фокус на одном событии.
+            final fitted = center == null
+                ? _worldFrame(constraints.biggest, minZoom)
+                : null;
+
+            return FlutterMap(
+              options: MapOptions(
+                initialCenter: fitted?.center ?? center ?? const LatLng(10, 0),
+                initialZoom: fitted?.zoom ?? initialZoom,
+                minZoom: minZoom,
+                maxZoom: 12,
+                // Поля вокруг карты (там, где квадрат Меркатора не достаёт
+                // до края экрана) красим в цвет океана, а не в цвет темы:
+                // так они читаются как продолжение моря, а не как дырка.
+                backgroundColor: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF12313D)
+                    : const Color(0xFFAAD3DF),
+                // Служебная сетка flutter_map на полях выглядела как розовая
+                // клетка — она тут не нужна.
+                backgroundGridOptions: null,
+                // Центр не уводим за пределы мира, а по широте ещё и не
+                // даём уехать в пустоту за полюсами.
+                cameraConstraint: const CameraConstraint.containLatitude(
+                  -85,
+                  85,
                 ),
+                interactionOptions: interactive
+                    ? const InteractionOptions(flags: InteractiveFlag.all)
+                    : const InteractionOptions(flags: InteractiveFlag.none),
               ),
-            _FeltZoneLayer(quakes: quakes),
-            _EpicenterLayer(quakes: quakes, onQuakeTap: onQuakeTap),
-            if (showBaseMap) const _OsmAttribution(),
-          ],
+              children: [
+                if (showBaseMap)
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.flex1ord.quake_tracker',
+                    // Явный сетевой провайдер без дискового кеша. Встроенный
+                    // кеш тайлов лезет в каталог приложения и падает там, где
+                    // тот недоступен на запись (лок-даун-политики, песочницы) —
+                    // карта при этом остаётся пустой. Тайлы мелкие, не критично.
+                    tileProvider: NetworkTileProvider(
+                      cachingProvider: const DisabledMapCachingProvider(),
+                    ),
+                  ),
+                _FeltZoneLayer(quakes: quakes),
+                _EpicenterLayer(quakes: quakes, onQuakeTap: onQuakeTap),
+                if (showBaseMap) const _OsmAttribution(),
+              ],
+            );
+          },
         ),
         // Легенда нужна только когда на карте есть хоть одна зона: иначе она
         // объясняет то, чего не видно.
@@ -120,6 +147,31 @@ class QuakeMapView extends StatelessWidget {
     );
   }
 }
+
+/// Кадр «весь мир»: центр в нулевом меридиане, зум — максимальный, при
+/// котором Меркатор целиком влезает в экран.
+///
+/// Но не ниже [minZoom]: если мир влезает по высоте только за счёт того, что
+/// он уже экрана, карта начнёт повторяться по горизонтали и эпицентры
+/// «размножатся». Поэтому жертвуем вертикальными полями, а не уникальностью.
+({LatLng center, double zoom}) _worldFrame(Size size, double minZoom) {
+  if (size.width <= 0 || size.height <= 0) {
+    return (center: const LatLng(10, 0), zoom: math.max(2.4, minZoom));
+  }
+
+  // Квадрат Меркатора в пикселях на зуме z — 256 * 2^z.
+  final zoomByWidth = math.log(size.width / _tileSize) / math.ln2;
+  final zoomByHeight = math.log(size.height / _tileSize) / math.ln2;
+  final fitZoom = math.min(zoomByWidth, zoomByHeight);
+
+  return (
+    center: const LatLng(10, 0),
+    zoom: math.max(fitZoom, minZoom).clamp(1.0, 5.0).toDouble(),
+  );
+}
+
+/// Сторона одной тайловой плитки в пикселях — базовая константа веб-карт.
+const double _tileSize = 256;
 
 /// Полупрозрачные круги оценочной зоны ощутимости вокруг эпицентров.
 ///
